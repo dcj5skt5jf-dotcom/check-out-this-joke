@@ -1,5 +1,5 @@
 """
-A Funny Joke — burn-on-read two-person chat rooms.
+Check Out This Joke — burn-on-read two-person chat rooms.
 
 Architecture:
 - Each room is identified by a random ID embedded in the URL: /r/<room_id>
@@ -13,6 +13,12 @@ Run locally:
     python app.py
 """
 
+# IMPORTANT: monkey-patch must happen before any other imports that use
+# blocking I/O (socket, ssl, threading, etc.). This makes Python's standard
+# library cooperate with eventlet's green threading.
+import eventlet
+eventlet.monkey_patch()
+
 from flask import Flask, request, send_from_directory, jsonify, redirect
 from flask_socketio import SocketIO, emit, join_room, leave_room
 import sqlite3
@@ -23,14 +29,16 @@ import time
 import os
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-   DB_DIR = os.environ.get("DB_DIR", "/tmp" if os.path.exists("/tmp") and os.access("/tmp", os.W_OK) else APP_DIR)
-   DB_PATH = os.path.join(DB_DIR, "joke.db")
+# On Render's free tier, the app directory is read-only. Use /tmp for the DB.
+# /tmp gets wiped on every restart, but for a room-link app that's fine.
+DB_DIR = os.environ.get("DB_DIR", "/tmp" if os.path.exists("/tmp") and os.access("/tmp", os.W_OK) else APP_DIR)
+DB_PATH = os.path.join(DB_DIR, "joke.db")
 MAX_MSG_LEN = 5000
 ROOM_TTL_SECONDS = 60 * 60 * 24 * 30
 PENDING_TTL_SECONDS = 60 * 60 * 24 * 7
 
 app = Flask(__name__, static_folder=None)
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode="eventlet")
 
 
 def get_db():
