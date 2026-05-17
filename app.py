@@ -13,9 +13,7 @@ Run locally:
     python app.py
 """
 
-# IMPORTANT: monkey-patch must happen before any other imports that use
-# blocking I/O (socket, ssl, threading, etc.). This makes Python's standard
-# library cooperate with eventlet's green threading.
+# IMPORTANT: monkey-patch must happen before any other imports.
 import eventlet
 eventlet.monkey_patch()
 
@@ -187,9 +185,9 @@ def on_join(data):
         "SELECT id, sender_token, text FROM pending WHERE room_id = ? AND sender_token != ? ORDER BY id",
         (room_id, token),
     ).fetchall()
-    pending = [{"id": r["id"], "text": r["text"], "sender_token": r["sender_token"]} for r in rows]
+    pending_msgs = [{"id": r["id"], "text": r["text"], "sender_token": r["sender_token"]} for r in rows]
     conn.close()
-    for p in pending:
+    for p in pending_msgs:
         emit("message", p)
 
 
@@ -261,8 +259,13 @@ def on_disconnect():
         }, to=room_id)
 
 
+# Initialize the database and start background cleanup whenever this module
+# is imported (which is what gunicorn does in production). The __main__ block
+# below only runs when launched directly with `python app.py`.
+init_db()
+threading.Thread(target=cleanup_loop, daemon=True).start()
+
+
 if __name__ == "__main__":
-    init_db()
-    threading.Thread(target=cleanup_loop, daemon=True).start()
-    print("A Funny Joke running at http://localhost:5000")
+    print("Check Out This Joke running at http://localhost:5000")
     socketio.run(app, host="0.0.0.0", port=5000, debug=False, allow_unsafe_werkzeug=True)
