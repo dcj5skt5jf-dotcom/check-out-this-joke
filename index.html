@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Check Out This Joke</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: #14161a;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #fff;
+    touch-action: manipulation;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .app { height: 100%; display: flex; flex-direction: column; }
+  .header {
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid #2a2e34;
+    background: #14161a;
+    flex-shrink: 0;
+  }
+  .header h1 { font-size: 18px; font-weight: 700; color: #e67445; letter-spacing: 0.5px; }
+  .status { font-size: 11px; color: #888; display: flex; align-items: center; gap: 6px; }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: #555; }
+  .status.connected .dot { background: #4ade80; }
+  .status.both .dot { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
+
+  .screen {
+    flex: 1;
+    padding: 24px 20px;
+    overflow-y: auto;
+    display: none;
+    flex-direction: column;
+  }
+  .screen.active { display: flex; }
+
+  .landing { text-align: center; padding: 40px 0; }
+  .landing .logo { font-size: 64px; margin-bottom: 12px; }
+  .landing h2 { font-size: 22px; margin-bottom: 8px; }
+  .landing p { color: #888; font-size: 14px; margin-bottom: 24px; }
+
+  button {
+    width: 100%;
+    padding: 16px;
+    background: #e67445;
+    color: #fff;
+    border: none;
+    border-radius: 14px;
+    font-size: 16px;
+    font-weight: 600;
+    margin-top: 12px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  button:active { transform: scale(0.98); }
+  button.secondary { background: #2a2e34; }
+  button:disabled { opacity: 0.5; }
+
+  .share-box {
+    background: #2a2e34;
+    border-radius: 14px;
+    padding: 18px;
+    margin-top: 16px;
+    word-break: break-all;
+  }
+  .share-box .label {
+    font-size: 11px;
+    color: #888;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+  }
+  .share-box .link {
+    font-size: 13px;
+    color: #e67445;
+    -webkit-user-select: text;
+    user-select: text;
+    font-family: ui-monospace, Menlo, monospace;
+    line-height: 1.5;
+  }
+
+  .chat { display: flex; flex-direction: column; flex: 1; overflow: hidden; padding: 0; }
+  .messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .message {
+    max-width: 80%;
+    background: #2a2e34;
+    border-radius: 16px;
+    padding: 14px 16px;
+    position: relative;
+    overflow: hidden;
+  }
+  .message.mine {
+    align-self: flex-end;
+    background: #3a2e2a;
+    border: 1px solid #5a3e34;
+  }
+  .message.theirs { align-self: flex-start; }
+  .message .ph {
+    font-size: 12px;
+    color: #888;
+    text-align: center;
+    padding: 14px 4px;
+  }
+  .message.mine .ph { color: #aa7858; }
+  .message .reveal-area {
+    position: relative;
+    min-height: 60px;
+  }
+  .message .reveal-text {
+    position: absolute;
+    inset: 0;
+    padding: 2px 0;
+    color: #f0f0f0;
+    font-size: 16px;
+    line-height: 24px;
+    overflow: hidden;
+    pointer-events: none;
+    word-wrap: break-word;
+  }
+  .message .reveal-text .ch.gone { visibility: hidden; }
+  .message .reveal-area canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: none;
+    touch-action: none;
+  }
+
+  .composer {
+    display: flex;
+    gap: 8px;
+    padding: 12px;
+    border-top: 1px solid #2a2e34;
+    background: #14161a;
+    flex-shrink: 0;
+  }
+  .composer textarea {
+    flex: 1;
+    background: #2a2e34;
+    border: 1px solid #3a3e44;
+    border-radius: 22px;
+    padding: 10px 16px;
+    color: #fff;
+    font-size: 16px;
+    font-family: inherit;
+    resize: none;
+    -webkit-user-select: text;
+    user-select: text;
+    outline: none;
+    max-height: 100px;
+    min-height: 44px;
+  }
+  .composer textarea:focus { border-color: #e67445; }
+  .composer button {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    margin: 0;
+    border-radius: 50%;
+    flex-shrink: 0;
+    font-size: 18px;
+  }
+
+  .empty-state {
+    text-align: center;
+    color: #555;
+    font-size: 13px;
+    padding: 40px 20px;
+    font-style: italic;
+  }
+  .blurred { filter: blur(40px); transition: filter 0.05s; }
+
+  #screen-chat { padding: 0; }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="header">
+    <h1>😂 Check Out This Joke</h1>
+    <div class="status" id="status"><span class="dot"></span><span id="status-text">Offline</span></div>
+  </div>
+
+  <div class="screen active" id="screen-landing">
+    <div class="landing">
+      <div class="logo">😂</div>
+      <h2>Start a private chat</h2>
+      <p>Share the link with one person.</p>
+    </div>
+    <button id="btn-create-room">Create Room</button>
+  </div>
+
+  <div class="screen" id="screen-share">
+    <div style="text-align: center; padding: 30px 0 10px;">
+      <div style="font-size: 48px;">✉️</div>
+      <h2 style="margin-top: 12px; font-size: 20px;">Room Ready</h2>
+    </div>
+    <div class="share-box">
+      <div class="label">Send this link to your partner</div>
+      <div class="link" id="share-link"></div>
+    </div>
+    <button id="btn-copy">Copy Link</button>
+    <button id="btn-share-native" class="secondary" style="display:none;">Share…</button>
+    <button id="btn-enter-room" class="secondary">Enter Room</button>
+  </div>
+
+  <div class="screen" id="screen-chat">
+    <div class="chat">
+      <div class="messages" id="messages">
+        <div class="empty-state" id="empty-state">No messages yet.</div>
+      </div>
+      <div class="composer">
+        <textarea id="composer-input" placeholder="Type a message..." rows="1" maxlength="2000"></textarea>
+        <button id="composer-send">▶</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="screen" id="screen-error">
+    <div class="landing">
+      <div class="logo">🚫</div>
+      <h2 id="err-title">Something went wrong</h2>
+      <p id="err-msg" style="margin-bottom: 0;">&nbsp;</p>
+    </div>
+    <button id="btn-back-home" class="secondary">Back to Start</button>
+  </div>
+</div>
+
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>
+  document.addEventListener('contextmenu', e => e.preventDefault());
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) document.body.classList.add('blurred');
+    else document.body.classList.remove('blurred');
+  });
+
+  function show(id) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+  }
+  function showError(title, msg) {
+    document.getElementById('err-title').textContent = title;
+    document.getElementById('err-msg').textContent = msg;
+    show('screen-error');
+  }
+
+  let socket = null;
+  let myToken = null;
+  let currentRoom = null;
+  let peerPresent = false;
+
+  function updateStatus() {
+    const el = document.getElementById('status');
+    const text = document.getElementById('status-text');
+    el.classList.remove('connected', 'both');
+    if (!socket || !socket.connected) {
+      text.textContent = 'Offline';
+    } else if (peerPresent) {
+      text.textContent = 'Both connected';
+      el.classList.add('connected', 'both');
+    } else {
+      text.textContent = 'Waiting for partner';
+      el.classList.add('connected');
+    }
+  }
+
+  document.getElementById('btn-create-room').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-create-room');
+    btn.disabled = true;
+    btn.textContent = 'Creating...';
+    try {
+      const res = await fetch('/api/create_room', { method: 'POST' });
+      if (!res.ok) throw new Error('server error');
+      const data = await res.json();
+      const url = window.location.origin + '/r/' + data.room_id;
+      document.getElementById('share-link').textContent = url;
+      document.getElementById('btn-enter-room').dataset.roomId = data.room_id;
+      const shareBtn = document.getElementById('btn-share-native');
+      if (navigator.share) {
+        shareBtn.style.display = 'block';
+        shareBtn.onclick = () => {
+          navigator.share({ url, title: 'Check Out This Joke' }).catch(()=>{});
+        };
+      }
+      show('screen-share');
+    } catch (e) {
+      showError('Could not create room', 'Please try again.');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Create Room';
+    }
+  });
+
+  document.getElementById('btn-copy').addEventListener('click', async () => {
+    const link = document.getElementById('share-link').textContent;
+    try {
+      await navigator.clipboard.writeText(link);
+      const btn = document.getElementById('btn-copy');
+      const orig = btn.textContent;
+      btn.textContent = '✓ Copied';
+      setTimeout(() => btn.textContent = orig, 1500);
+    } catch (e) {}
+  });
+
+  document.getElementById('btn-enter-room').addEventListener('click', () => {
+    const rid = document.getElementById('btn-enter-room').dataset.roomId;
+    if (rid) {
+      history.pushState({}, '', '/r/' + rid);
+      joinRoom(rid);
+    }
+  });
+
+  document.getElementById('btn-back-home').addEventListener('click', () => {
+    history.pushState({}, '', '/');
+    if (socket) socket.disconnect();
+    socket = null;
+    myToken = null;
+    currentRoom = null;
+    peerPresent = false;
+    updateStatus();
+    show('screen-landing');
+  });
+
+  function joinRoom(roomId) {
+    currentRoom = roomId;
+    document.getElementById('messages').innerHTML = '<div class="empty-state" id="empty-state">Connecting...</div>';
+    show('screen-chat');
+
+    if (socket) { socket.disconnect(); socket = null; }
+    socket = io({ transports: ['websocket', 'polling'] });
+
+    socket.on('connect', () => {
+      socket.emit('join', { room_id: roomId });
+      updateStatus();
+    });
+
+    socket.on('disconnect', () => {
+      peerPresent = false;
+      updateStatus();
+    });
+
+    socket.on('joined', (data) => {
+      myToken = data.token;
+      peerPresent = (data.participant_count >= 2);
+      updateStatus();
+      const empty = document.getElementById('empty-state');
+      if (empty) empty.textContent = 'No messages yet.';
+    });
+
+    socket.on('peer_status', (data) => {
+      peerPresent = (data.count >= 2);
+      updateStatus();
+    });
+
+    socket.on('message', (data) => {
+      addIncomingMessage(data);
+    });
+
+    socket.on('error', (data) => {
+      showError('Connection error', data.message || 'Try again.');
+    });
+  }
+
+  const composerInput = document.getElementById('composer-input');
+  composerInput.addEventListener('input', () => {
+    composerInput.style.height = 'auto';
+    composerInput.style.height = Math.min(composerInput.scrollHeight, 100) + 'px';
+  });
+  composerInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+  document.getElementById('composer-send').addEventListener('click', sendMessage);
+
+  function sendMessage() {
+    const text = composerInput.value.trim();
+    if (!text || !socket || !socket.connected) return;
+    socket.emit('send', { text });
+    addOutgoingPlaceholder();
+    composerInput.value = '';
+    composerInput.style.height = 'auto';
+  }
+
+  function clearEmptyState() {
+    const empty = document.getElementById('empty-state');
+    if (empty) empty.remove();
+  }
+
+  function addOutgoingPlaceholder() {
+    clearEmptyState();
+    const messages = document.getElementById('messages');
+    const div = document.createElement('div');
+    div.className = 'message mine';
+    div.innerHTML = '<div class="ph">Sent</div>';
+    messages.appendChild(div);
+    messages.scrollTop = messages.scrollHeight;
+  }
+
+  function addIncomingMessage(data) {
+    clearEmptyState();
+    const messages = document.getElementById('messages');
+    const div = document.createElement('div');
+    div.className = 'message theirs';
+    div.innerHTML = `
+      <div class="reveal-area">
+        <div class="reveal-text"></div>
+        <canvas></canvas>
+      </div>
+    `;
+    messages.appendChild(div);
+    messages.scrollTop = messages.scrollHeight;
+    setupReveal(div, data.text, () => {
+      if (socket && socket.connected) {
+        socket.emit('burn', { id: data.id });
+      }
+    });
+  }
+
+  function setupReveal(container, text, onConsumed) {
+    const area = container.querySelector('.reveal-area');
+    const canvas = container.querySelector('canvas');
+    const textEl = container.querySelector('.reveal-text');
+    const ctx = canvas.getContext('2d');
+    const revealRadius = 50;
+    const REVEAL_LINGER_MS = 1500;
+
+    let touching = false;
+    let animating = false;
+    let barPattern = null;
+    const points = [];
+    const burned = [];
+    let charSpans = [];
+    let totalChars = 0;
+    let goneChars = 0;
+    let consumed = false;
+
+    function renderChars() {
+      textEl.innerHTML = '';
+      const tokens = text.split(/(\s+)/);
+      for (const tok of tokens) {
+        if (tok === '') continue;
+        if (/^\s+$/.test(tok)) {
+          for (const c of tok) {
+            if (c === '\n') {
+              textEl.appendChild(document.createElement('br'));
+            } else {
+              const sp = document.createElement('span');
+              sp.className = 'ch';
+              sp.textContent = c;
+              textEl.appendChild(sp);
+            }
+          }
+        } else {
+          for (const c of tok) {
+            const sp = document.createElement('span');
+            sp.className = 'ch';
+            sp.textContent = c;
+            textEl.appendChild(sp);
+          }
+        }
+      }
+    }
+
+    function measureChars() {
+      const areaRect = area.getBoundingClientRect();
+      charSpans = [];
+      const all = textEl.querySelectorAll('.ch');
+      for (const el of all) {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        charSpans.push({
+          el,
+          cx: r.left + r.width / 2 - areaRect.left,
+          cy: r.top + r.height / 2 - areaRect.top
+        });
+      }
+      totalChars = charSpans.length;
+    }
+
+    function fitAreaHeight() {
+      const textHeight = textEl.scrollHeight || textEl.offsetHeight;
+      area.style.minHeight = Math.max(textHeight, 60) + 'px';
+    }
+
+    function deleteCharsAt(x, y) {
+      const r2 = revealRadius * revealRadius;
+      for (const c of charSpans) {
+        if (c.el.classList.contains('gone')) continue;
+        const dx = c.cx - x, dy = c.cy - y;
+        if (dx*dx + dy*dy < r2) {
+          c.el.classList.add('gone');
+          c.el.textContent = '';
+          goneChars++;
+        }
+      }
+      if (!consumed && totalChars > 0 && goneChars / totalChars >= 0.85) {
+        consumed = true;
+        if (onConsumed) onConsumed();
+      }
+    }
+
+    function generatePattern(w, h) {
+      barPattern = { w, h, bars: [] };
+      const barH = 20;
+      const lineH = 24;
+      const lines = Math.ceil(h / lineH) + 1;
+      for (let i = 0; i < lines; i++) {
+        const y = i * lineH;
+        let x = Math.random() * 10;
+        while (x < w) {
+          const segW = 25 + Math.random() * 70;
+          barPattern.bars.push({ x, y, w: Math.min(segW, w - x), h: barH });
+          x += segW + 8 + Math.random() * 18;
+        }
+      }
+    }
+
+    function drawFullMask() {
+      if (!barPattern) return;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.clearRect(0, 0, barPattern.w, barPattern.h);
+      ctx.fillStyle = '#2a2e34';
+      ctx.fillRect(0, 0, barPattern.w, barPattern.h);
+      ctx.fillStyle = '#e67445';
+      for (const b of barPattern.bars) ctx.fillRect(b.x, b.y, b.w, b.h);
+      if (burned.length) {
+        ctx.save();
+        ctx.fillStyle = '#2a2e34';
+        for (const b of burned) {
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, revealRadius + 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    function renderFrame() {
+      drawFullMask();
+      const now = performance.now();
+      while (points.length && (now - points[0].born) > REVEAL_LINGER_MS) {
+        const expired = points.shift();
+        burned.push({ x: expired.x, y: expired.y });
+        deleteCharsAt(expired.x, expired.y);
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      for (const p of points) {
+        const age = now - p.born;
+        const t = age / REVEAL_LINGER_MS;
+        const alpha = t < 0.66 ? 1 : 1 - (t - 0.66) / 0.34;
+        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, revealRadius);
+        g.addColorStop(0, `rgba(0,0,0,${alpha})`);
+        g.addColorStop(0.65, `rgba(0,0,0,${alpha * 0.85})`);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, revealRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function loop() {
+      renderFrame();
+      if (points.length > 0) {
+        requestAnimationFrame(loop);
+      } else {
+        animating = false;
+      }
+    }
+
+    function isBurned(x, y) {
+      const t2 = (revealRadius * 0.85) ** 2;
+      for (const b of burned) {
+        const dx = x - b.x, dy = y - b.y;
+        if (dx*dx + dy*dy < t2) return true;
+      }
+      return false;
+    }
+
+    function addPoint(x, y) {
+      if (isBurned(x, y)) return;
+      const last = points[points.length - 1];
+      if (last) {
+        const dx = x - last.x, dy = y - last.y;
+        if (dx*dx + dy*dy < 4) return;
+      }
+      points.push({ x, y, born: performance.now() });
+      if (!animating) {
+        animating = true;
+        requestAnimationFrame(loop);
+      }
+    }
+
+    function resize() {
+      fitAreaHeight();
+      const rect = area.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      canvas.style.width = rect.width + 'px';
+      canvas.style.height = rect.height + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      generatePattern(rect.width, rect.height);
+      measureChars();
+      renderFrame();
+    }
+
+    function getPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      const t = e.touches ? e.touches[0] : e;
+      return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+    }
+
+    canvas.addEventListener('touchstart', e => {
+      e.preventDefault();
+      touching = true;
+      const p = getPos(e); addPoint(p.x, p.y);
+    }, { passive: false });
+    canvas.addEventListener('touchmove', e => {
+      e.preventDefault();
+      if (!touching) return;
+      const p = getPos(e); addPoint(p.x, p.y);
+    }, { passive: false });
+    canvas.addEventListener('touchend', () => { touching = false; });
+    canvas.addEventListener('touchcancel', () => { touching = false; });
+    canvas.addEventListener('mousemove', e => {
+      const p = getPos(e);
+      addPoint(p.x, p.y);
+    });
+
+    renderChars();
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => requestAnimationFrame(resize));
+    } else {
+      requestAnimationFrame(resize);
+    }
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(() => resize());
+      ro.observe(area);
+    }
+  }
+
+  function boot() {
+    const path = window.location.pathname;
+    const m = path.match(/^\/r\/([a-z0-9]+)$/);
+    if (m) {
+      joinRoom(m[1]);
+    } else {
+      show('screen-landing');
+    }
+  }
+  boot();
+  window.addEventListener('popstate', boot);
+</script>
+
+</body>
+</html>
