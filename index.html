@@ -95,12 +95,15 @@
     gap: 12px;
   }
   .message {
-    max-width: 80%;
+    max-width: 85%;
     background: #2a2e34;
     border-radius: 16px;
     padding: 14px 16px;
     position: relative;
     overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
   .message.mine {
     align-self: flex-end;
@@ -115,29 +118,58 @@
     padding: 14px 4px;
   }
   .message.mine .ph { color: #aa7858; }
-  .message .reveal-area {
+
+  /* The reveal slot */
+  .slot {
     position: relative;
-    min-height: 60px;
+    min-height: 56px;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
   }
-  .message .reveal-text {
+  .slot .cover {
     position: absolute;
     inset: 0;
-    padding: 2px 0;
+    background: repeating-linear-gradient(
+      90deg,
+      #e67445 0px, #e67445 14px,
+      transparent 14px, transparent 22px
+    );
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.1s;
+  }
+  .slot .cover-label {
+    font-size: 11px;
+    color: #fff;
+    background: #2a2e34;
+    padding: 4px 10px;
+    border-radius: 12px;
+    border: 1px solid #3a3e44;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .slot .text {
     color: #f0f0f0;
     font-size: 16px;
     line-height: 24px;
-    overflow: hidden;
-    pointer-events: none;
     word-wrap: break-word;
+    padding: 4px 6px;
+    visibility: hidden;
   }
-  .message .reveal-text .ch.gone { visibility: hidden; }
-  .message .reveal-area canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    cursor: none;
-    touch-action: none;
+  .slot.revealed .cover { opacity: 0; pointer-events: none; }
+  .slot.revealed .text { visibility: visible; }
+  .slot.burned .cover {
+    background: #14161a;
+    border: 1px solid #2a2e34;
+  }
+  .slot.burned .cover-label {
+    color: #555;
+    background: transparent;
+    border: none;
+    font-style: italic;
   }
 
   .composer {
@@ -182,9 +214,7 @@
     padding: 40px 20px;
     font-style: italic;
   }
-  .blurred { filter: blur(40px); transition: filter 0.05s; }
-
-  #screen-chat { padding: 0; }
+  .blurred { filter: blur(40px) !important; transition: filter 0s !important; }
 </style>
 </head>
 <body>
@@ -242,10 +272,26 @@
 
 <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
 <script>
+  // ===== Anti-capture deterrents =====
   document.addEventListener('contextmenu', e => e.preventDefault());
+  document.addEventListener('dragstart', e => e.preventDefault());
+  document.addEventListener('selectstart', e => e.preventDefault());
+
+  // Blur EVERYTHING the moment the tab/window backgrounds
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) document.body.classList.add('blurred');
-    else document.body.classList.remove('blurred');
+    if (document.hidden) {
+      document.body.classList.add('blurred');
+      destroyAllVisibleReveals('background');
+    } else {
+      document.body.classList.remove('blurred');
+    }
+  });
+  window.addEventListener('blur', () => {
+    document.body.classList.add('blurred');
+    destroyAllVisibleReveals('blur');
+  });
+  window.addEventListener('focus', () => {
+    document.body.classList.remove('blurred');
   });
 
   function show(id) {
@@ -263,6 +309,104 @@
   let currentRoom = null;
   let peerPresent = false;
 
+  // ===== Notification subsystem =====
+  // Three layers: in-page chime, title flash, and OS-level Notification.
+  // Permission is requested lazily the first time a room is joined.
+
+  const ORIGINAL_TITLE = document.title;
+  let titleFlashTimer = null;
+
+  function flashTitle() {
+    // Only flash when the tab isn't focused — if you're looking at it, no point.
+    if (!document.hidden && document.hasFocus()) return;
+    let on = false;
+    if (titleFlashTimer) clearInterval(titleFlashTimer);
+    titleFlashTimer = setInterval(() => {
+      on = !on;
+      document.title = on ? '💬 New message — ' + ORIGINAL_TITLE : ORIGINAL_TITLE;
+    }, 800);
+    // Stop flashing when the tab is focused again
+    const stop = () => {
+      if (titleFlashTimer) { clearInterval(titleFlashTimer); titleFlashTimer = null; }
+      document.title = ORIGINAL_TITLE;
+      window.removeEventListener('focus', stop);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+    const onVis = () => { if (!document.hidden) stop(); };
+    window.addEventListener('focus', stop);
+    document.addEventListener('visibilitychange', onVis);
+  }
+
+  // Lazy-build a single AudioContext for the chime so the browser doesn't
+  // complain about autoplay rules. We init it on first user gesture.
+  let audioCtx = null;
+  function initAudio() {
+    if (audioCtx) return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    } catch (e) {}
+  }
+  document.addEventListener('click', initAudio, { once: true });
+  document.addEventListener('touchstart', initAudio, { once: true });
+
+  function playChime() {
+    if (!audioCtx) return;
+    // A pleasant two-note ding: E5 then A5
+    const now = audioCtx.currentTime;
+    const notes = [
+      { freq: 659.25, start: 0,    dur: 0.18 },  // E5
+      { freq: 880.00, start: 0.12, dur: 0.30 },  // A5
+    ];
+    for (const n of notes) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = n.freq;
+      gain.gain.setValueAtTime(0, now + n.start);
+      gain.gain.linearRampToValueAtTime(0.18, now + n.start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + n.start + n.dur);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now + n.start);
+      osc.stop(now + n.start + n.dur + 0.02);
+    }
+  }
+
+  function requestNotificationPermission() {
+    if (!('Notification' in window)) return;
+    if (Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+  }
+
+  function showOSNotification() {
+    if (!('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    if (!document.hidden && document.hasFocus()) return; // skip if already looking
+    try {
+      const n = new Notification('Check Out This Joke', {
+        body: 'New message',
+        tag: 'cotj-message',
+        silent: false,
+      });
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
+      setTimeout(() => n.close(), 6000);
+    } catch (e) {}
+  }
+
+  function notifyNewMessage() {
+    playChime();
+    flashTitle();
+    showOSNotification();
+  }
+
+  // Track currently-revealing slots so global events (keypress, blur)
+  // can destroy them immediately.
+  const activeReveals = new Set();
+
   function updateStatus() {
     const el = document.getElementById('status');
     const text = document.getElementById('status-text');
@@ -278,6 +422,7 @@
     }
   }
 
+  // ===== Landing =====
   document.getElementById('btn-create-room').addEventListener('click', async () => {
     const btn = document.getElementById('btn-create-room');
     btn.disabled = true;
@@ -335,10 +480,16 @@
     show('screen-landing');
   });
 
+  // ===== Room / socket =====
   function joinRoom(roomId) {
     currentRoom = roomId;
     document.getElementById('messages').innerHTML = '<div class="empty-state" id="empty-state">Connecting...</div>';
     show('screen-chat');
+
+    // Ask the user for OS notification permission so chimes can fire even
+    // when the tab is in the background. The browser only shows the prompt
+    // once per origin — if they declined or granted previously this is a no-op.
+    requestNotificationPermission();
 
     if (socket) { socket.disconnect(); socket = null; }
     socket = io({ transports: ['websocket', 'polling'] });
@@ -368,6 +519,7 @@
 
     socket.on('message', (data) => {
       addIncomingMessage(data);
+      notifyNewMessage();
     });
 
     socket.on('error', (data) => {
@@ -375,6 +527,7 @@
     });
   }
 
+  // ===== Composer =====
   const composerInput = document.getElementById('composer-input');
   composerInput.addEventListener('input', () => {
     composerInput.style.height = 'auto';
@@ -418,246 +571,150 @@
     const div = document.createElement('div');
     div.className = 'message theirs';
     div.innerHTML = `
-      <div class="reveal-area">
-        <div class="reveal-text"></div>
-        <canvas></canvas>
+      <div class="slot" data-state="hidden">
+        <div class="text"></div>
+        <div class="cover"><span class="cover-label">Press &amp; hold</span></div>
       </div>
     `;
     messages.appendChild(div);
     messages.scrollTop = messages.scrollHeight;
-    setupReveal(div, data.text, () => {
+    setupSlot(div.querySelector('.slot'), data.text, () => {
       if (socket && socket.connected) {
         socket.emit('burn', { id: data.id });
       }
     });
   }
 
-  function setupReveal(container, text, onConsumed) {
-    const area = container.querySelector('.reveal-area');
-    const canvas = container.querySelector('canvas');
-    const textEl = container.querySelector('.reveal-text');
-    const ctx = canvas.getContext('2d');
-    const revealRadius = 50;
-    const REVEAL_LINGER_MS = 1500;
+  // ===== The press-and-hold reveal slot =====
+  function setupSlot(slot, text, onConsumed) {
+    const textEl = slot.querySelector('.text');
+    const coverLabel = slot.querySelector('.cover-label');
+    let state = 'hidden'; // 'hidden' | 'revealed' | 'burned'
+    let textLoaded = false;
 
-    let touching = false;
-    let animating = false;
-    let barPattern = null;
-    const points = [];
-    const burned = [];
-    let charSpans = [];
-    let totalChars = 0;
-    let goneChars = 0;
-    let consumed = false;
+    function loadText() {
+      if (textLoaded) return;
+      textEl.textContent = text;
+      textLoaded = true;
+      // Force min-height to fit the actual text so the cover sizes correctly
+      // Briefly make text visible to measure, then revert
+      textEl.style.visibility = 'hidden';
+      slot.style.minHeight = Math.max(textEl.scrollHeight + 12, 56) + 'px';
+    }
 
-    function renderChars() {
-      textEl.innerHTML = '';
-      const tokens = text.split(/(\s+)/);
-      for (const tok of tokens) {
-        if (tok === '') continue;
-        if (/^\s+$/.test(tok)) {
-          for (const c of tok) {
-            if (c === '\n') {
-              textEl.appendChild(document.createElement('br'));
-            } else {
-              const sp = document.createElement('span');
-              sp.className = 'ch';
-              sp.textContent = c;
-              textEl.appendChild(sp);
-            }
-          }
-        } else {
-          for (const c of tok) {
-            const sp = document.createElement('span');
-            sp.className = 'ch';
-            sp.textContent = c;
-            textEl.appendChild(sp);
-          }
-        }
+    function reveal() {
+      if (state !== 'hidden') return;
+      loadText();
+      state = 'revealed';
+      slot.classList.add('revealed');
+      activeReveals.add(slot);
+    }
+
+    function burn(reason) {
+      if (state === 'burned') return;
+      state = 'burned';
+      slot.classList.remove('revealed');
+      slot.classList.add('burned');
+      activeReveals.delete(slot);
+      // Actually destroy the text in the DOM
+      textEl.textContent = '';
+      coverLabel.textContent = 'Gone';
+      // Tell the server it can drop any stored copy
+      if (onConsumed) {
+        try { onConsumed(); } catch(e) {}
+        onConsumed = null;
       }
     }
 
-    function measureChars() {
-      const areaRect = area.getBoundingClientRect();
-      charSpans = [];
-      const all = textEl.querySelectorAll('.ch');
-      for (const el of all) {
-        const r = el.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0) continue;
-        charSpans.push({
-          el,
-          cx: r.left + r.width / 2 - areaRect.left,
-          cy: r.top + r.height / 2 - areaRect.top
-        });
-      }
-      totalChars = charSpans.length;
-    }
+    // Pointer events handle both touch and mouse in one API
+    // We require a real "press" (pointerdown), not just hover, so that
+    // a casual mouse movement doesn't trigger reveal.
+    let activePointerId = null;
 
-    function fitAreaHeight() {
-      const textHeight = textEl.scrollHeight || textEl.offsetHeight;
-      area.style.minHeight = Math.max(textHeight, 60) + 'px';
-    }
-
-    function deleteCharsAt(x, y) {
-      const r2 = revealRadius * revealRadius;
-      for (const c of charSpans) {
-        if (c.el.classList.contains('gone')) continue;
-        const dx = c.cx - x, dy = c.cy - y;
-        if (dx*dx + dy*dy < r2) {
-          c.el.classList.add('gone');
-          c.el.textContent = '';
-          goneChars++;
-        }
-      }
-      if (!consumed && totalChars > 0 && goneChars / totalChars >= 0.85) {
-        consumed = true;
-        if (onConsumed) onConsumed();
-      }
-    }
-
-    function generatePattern(w, h) {
-      barPattern = { w, h, bars: [] };
-      const barH = 20;
-      const lineH = 24;
-      const lines = Math.ceil(h / lineH) + 1;
-      for (let i = 0; i < lines; i++) {
-        const y = i * lineH;
-        let x = Math.random() * 10;
-        while (x < w) {
-          const segW = 25 + Math.random() * 70;
-          barPattern.bars.push({ x, y, w: Math.min(segW, w - x), h: barH });
-          x += segW + 8 + Math.random() * 18;
-        }
-      }
-    }
-
-    function drawFullMask() {
-      if (!barPattern) return;
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.clearRect(0, 0, barPattern.w, barPattern.h);
-      ctx.fillStyle = '#2a2e34';
-      ctx.fillRect(0, 0, barPattern.w, barPattern.h);
-      ctx.fillStyle = '#e67445';
-      for (const b of barPattern.bars) ctx.fillRect(b.x, b.y, b.w, b.h);
-      if (burned.length) {
-        ctx.save();
-        ctx.fillStyle = '#2a2e34';
-        for (const b of burned) {
-          ctx.beginPath();
-          ctx.arc(b.x, b.y, revealRadius + 2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-    }
-
-    function renderFrame() {
-      drawFullMask();
-      const now = performance.now();
-      while (points.length && (now - points[0].born) > REVEAL_LINGER_MS) {
-        const expired = points.shift();
-        burned.push({ x: expired.x, y: expired.y });
-        deleteCharsAt(expired.x, expired.y);
-      }
-      ctx.save();
-      ctx.globalCompositeOperation = 'destination-out';
-      for (const p of points) {
-        const age = now - p.born;
-        const t = age / REVEAL_LINGER_MS;
-        const alpha = t < 0.66 ? 1 : 1 - (t - 0.66) / 0.34;
-        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, revealRadius);
-        g.addColorStop(0, `rgba(0,0,0,${alpha})`);
-        g.addColorStop(0.65, `rgba(0,0,0,${alpha * 0.85})`);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, revealRadius, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    function loop() {
-      renderFrame();
-      if (points.length > 0) {
-        requestAnimationFrame(loop);
-      } else {
-        animating = false;
-      }
-    }
-
-    function isBurned(x, y) {
-      const t2 = (revealRadius * 0.85) ** 2;
-      for (const b of burned) {
-        const dx = x - b.x, dy = y - b.y;
-        if (dx*dx + dy*dy < t2) return true;
-      }
-      return false;
-    }
-
-    function addPoint(x, y) {
-      if (isBurned(x, y)) return;
-      const last = points[points.length - 1];
-      if (last) {
-        const dx = x - last.x, dy = y - last.y;
-        if (dx*dx + dy*dy < 4) return;
-      }
-      points.push({ x, y, born: performance.now() });
-      if (!animating) {
-        animating = true;
-        requestAnimationFrame(loop);
-      }
-    }
-
-    function resize() {
-      fitAreaHeight();
-      const rect = area.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
-      canvas.style.width = rect.width + 'px';
-      canvas.style.height = rect.height + 'px';
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      generatePattern(rect.width, rect.height);
-      measureChars();
-      renderFrame();
-    }
-
-    function getPos(e) {
-      const rect = canvas.getBoundingClientRect();
-      const t = e.touches ? e.touches[0] : e;
-      return { x: t.clientX - rect.left, y: t.clientY - rect.top };
-    }
-
-    canvas.addEventListener('touchstart', e => {
+    slot.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      touching = true;
-      const p = getPos(e); addPoint(p.x, p.y);
-    }, { passive: false });
-    canvas.addEventListener('touchmove', e => {
-      e.preventDefault();
-      if (!touching) return;
-      const p = getPos(e); addPoint(p.x, p.y);
-    }, { passive: false });
-    canvas.addEventListener('touchend', () => { touching = false; });
-    canvas.addEventListener('touchcancel', () => { touching = false; });
-    canvas.addEventListener('mousemove', e => {
-      const p = getPos(e);
-      addPoint(p.x, p.y);
+      if (state === 'burned') return;
+      activePointerId = e.pointerId;
+      slot.setPointerCapture(e.pointerId);
+      reveal();
     });
 
-    renderChars();
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(() => requestAnimationFrame(resize));
-    } else {
-      requestAnimationFrame(resize);
+    function onPointerUp(e) {
+      if (e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      try { slot.releasePointerCapture(e.pointerId); } catch(_) {}
+      if (state === 'revealed') burn('release');
     }
-    if (window.ResizeObserver) {
-      const ro = new ResizeObserver(() => resize());
-      ro.observe(area);
+    function onPointerCancel(e) {
+      if (e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      if (state === 'revealed') burn('cancel');
+    }
+
+    slot.addEventListener('pointerup', onPointerUp);
+    slot.addEventListener('pointercancel', onPointerCancel);
+    slot.addEventListener('pointerleave', (e) => {
+      // Leaving the slot while pressed = destroy
+      if (e.pointerId === activePointerId && state === 'revealed') {
+        burn('leave');
+      }
+    });
+
+    // Prevent the iOS magnifier/text-select on long press
+    slot.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  }
+
+  // ===== Global "destroy on anything suspicious" hooks =====
+  function destroyAllVisibleReveals(reason) {
+    for (const slot of Array.from(activeReveals)) {
+      // Find the slot's parent message and trigger burn
+      const evt = new CustomEvent('forceBurn', { detail: { reason } });
+      slot.dispatchEvent(evt);
+      // Direct DOM manipulation as a fallback since setupSlot's burn is closure-scoped:
+      // Easiest path: dispatch a synthetic pointerup, but that needs the right pointerId.
+      // Instead: just trigger via class change + the slot's listener structure.
+      // We'll do it directly: hide the revealed state and mark burned.
+      const textEl = slot.querySelector('.text');
+      const coverLabel = slot.querySelector('.cover-label');
+      if (textEl) textEl.textContent = '';
+      slot.classList.remove('revealed');
+      slot.classList.add('burned');
+      if (coverLabel) coverLabel.textContent = 'Gone';
+      activeReveals.delete(slot);
     }
   }
 
+  // Any key press while a message is revealed → destroy
+  document.addEventListener('keydown', (e) => {
+    if (activeReveals.size > 0) {
+      destroyAllVisibleReveals('keydown');
+    }
+  });
+
+  // Common screenshot key combos — destroy preemptively if we can catch them
+  // (Note: Cmd+Shift+3/4/5 on macOS often don't fire keydown on web pages,
+  //  but we try anyway; iOS Side+Volume doesn't fire any web event.)
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey && e.shiftKey) || (e.ctrlKey && e.shiftKey) || e.key === 'PrintScreen') {
+      destroyAllVisibleReveals('screenshot-attempt');
+    }
+  });
+
+  // Detect dev-tools opening (heuristic — not foolproof)
+  let devtoolsOpen = false;
+  setInterval(() => {
+    const threshold = 160;
+    const open = (window.outerWidth - window.innerWidth > threshold) ||
+                 (window.outerHeight - window.innerHeight > threshold);
+    if (open && !devtoolsOpen) {
+      devtoolsOpen = true;
+      destroyAllVisibleReveals('devtools');
+    } else if (!open) {
+      devtoolsOpen = false;
+    }
+  }, 1000);
+
+  // ===== Boot =====
   function boot() {
     const path = window.location.pathname;
     const m = path.match(/^\/r\/([a-z0-9]+)$/);
