@@ -23,7 +23,8 @@ import time
 import os
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(APP_DIR, "joke.db")
+   DB_DIR = os.environ.get("DB_DIR", "/tmp" if os.path.exists("/tmp") and os.access("/tmp", os.W_OK) else APP_DIR)
+   DB_PATH = os.path.join(DB_DIR, "joke.db")
 MAX_MSG_LEN = 5000
 ROOM_TTL_SECONDS = 60 * 60 * 24 * 30
 PENDING_TTL_SECONDS = 60 * 60 * 24 * 7
